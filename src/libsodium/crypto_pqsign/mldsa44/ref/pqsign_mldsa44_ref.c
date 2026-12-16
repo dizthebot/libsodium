@@ -1114,6 +1114,7 @@ mldsa44_ref_sign_detached(unsigned char *sig, unsigned long long *siglen_p,
     unsigned char             rhoprime[MLDSA44_CRHBYTES];
     unsigned char             ctilde[MLDSA44_CTILDEBYTES];
     unsigned char            *mu = buf + MLDSA44_SEEDBYTES + MLDSA44_RNDBYTES;
+    static const char         invalid_key_prefix[] = "ML-DSA invalid secret key";
     unsigned int              n, i;
     uint32_t                  bad;
     int                       ret = -1;
@@ -1122,6 +1123,7 @@ mldsa44_ref_sign_detached(unsigned char *sig, unsigned long long *siglen_p,
 
     if (ctxlen > crypto_pqsign_mldsa44_CONTEXTBYTES_MAX ||
         mlen > crypto_pqsign_mldsa44_MESSAGEBYTES_MAX) {
+        memset(sig, 0, crypto_pqsign_mldsa44_BYTES);
         goto end;
     }
 
@@ -1131,6 +1133,7 @@ mldsa44_ref_sign_detached(unsigned char *sig, unsigned long long *siglen_p,
     bad |= polyvec_unpack_eta(&s2, sk + MLDSA44_SK_S2_OFFSET);
     polyvec_unpack_t0(&t0, sk + MLDSA44_SK_T0_OFFSET);
     if (bad != 0) {
+        memset(sig, 0, crypto_pqsign_mldsa44_BYTES);
         goto end;
     }
 
@@ -1199,6 +1202,15 @@ mldsa44_ref_sign_detached(unsigned char *sig, unsigned long long *siglen_p,
         ret = 0;
         break;
     }
+    if (ret != 0) {
+        crypto_xof_shake256_init(&state);
+        crypto_xof_shake256_update(&state, (const unsigned char *) invalid_key_prefix,
+                                   sizeof invalid_key_prefix - 1U);
+        crypto_xof_shake256_update(&state, buf, MLDSA44_SEEDBYTES);
+        crypto_xof_shake256_update(&state, mu, MLDSA44_CRHBYTES);
+        crypto_xof_shake256_squeeze(&state, sig, MLDSA44_SIG_H_OFFSET);
+        memset(sig + MLDSA44_SIG_H_OFFSET, 0, crypto_pqsign_mldsa44_BYTES - MLDSA44_SIG_H_OFFSET);
+    }
 
 end:
     sodium_memzero(&s1, sizeof s1);
@@ -1211,9 +1223,6 @@ end:
     sodium_memzero(&state, sizeof state);
     sodium_memzero(buf, sizeof buf);
     sodium_memzero(rhoprime, sizeof rhoprime);
-    if (ret != 0) {
-        memset(sig, 0, crypto_pqsign_mldsa44_BYTES);
-    }
     if (siglen_p != NULL) {
         *siglen_p = (ret == 0) ? crypto_pqsign_mldsa44_BYTES : 0U;
     }

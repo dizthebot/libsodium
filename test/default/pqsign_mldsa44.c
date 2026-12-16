@@ -466,6 +466,7 @@ static const char acvp_sk_sha256[] =
     "1c911d163cd0a5563e06f22403f7e16334fee17c2abb66f11ddf39ca6307ec58";
 
 #define MLEN 33
+#define T0_OFFSET 896
 
 static unsigned char test_rnd[32];
 
@@ -524,6 +525,8 @@ tv_pqsign_mldsa44(void)
     unsigned char     *sig2;
     unsigned char     *m;
     unsigned char     *ctx;
+    crypto_xof_shake256_state st;
+    unsigned char      mu[64];
     unsigned long long siglen;
     size_t             i;
 
@@ -598,6 +601,29 @@ tv_pqsign_mldsa44(void)
     siglen = 1;
     assert(crypto_pqsign_mldsa44_detached_ctx(sig, &siglen, m, MLEN, ctx, 1, sk2) == -1);
     assert(siglen == 0 && sodium_is_zero(sig, crypto_pqsign_mldsa44_BYTES));
+
+    memcpy(sk2, sk, crypto_pqsign_mldsa44_SECRETKEYBYTES);
+    memset(sk2 + T0_OFFSET, 0, crypto_pqsign_mldsa44_SECRETKEYBYTES - T0_OFFSET);
+    for (i = 0; i < (crypto_pqsign_mldsa44_SECRETKEYBYTES - T0_OFFSET) * 8; i++) {
+        sk2[T0_OFFSET + i / 8] |=
+            (unsigned char) (((sig2[i / 13 / 8] >> (i / 13 % 8)) & 1) << (i % 8));
+    }
+    siglen = 1;
+    assert(crypto_pqsign_mldsa44_detached(sig, &siglen, m, MLEN, sk2) == -1);
+    assert(siglen == 0);
+    crypto_xof_shake256_init(&st);
+    crypto_xof_shake256_update(&st, sk2 + 64, 64);
+    crypto_xof_shake256_update(&st, (const unsigned char *) "\0\0", 2);
+    crypto_xof_shake256_update(&st, m, MLEN);
+    crypto_xof_shake256_squeeze(&st, mu, sizeof mu);
+    crypto_xof_shake256_init(&st);
+    crypto_xof_shake256_update(&st, (const unsigned char *) "ML-DSA invalid secret key", 25);
+    crypto_xof_shake256_update(&st, sk2 + 32, 32);
+    crypto_xof_shake256_update(&st, mu, sizeof mu);
+    memset(sig2, 0, crypto_pqsign_mldsa44_BYTES);
+    crypto_xof_shake256_squeeze(&st, sig2, 32 + 4 * 576);
+    assert(memcmp(sig, sig2, crypto_pqsign_mldsa44_BYTES) == 0);
+    assert(crypto_pqsign_mldsa44_verify_detached(sig, m, MLEN, pk) == -1);
 
     assert(crypto_pqsign_mldsa44_bytes() == crypto_pqsign_mldsa44_BYTES);
     assert(crypto_pqsign_mldsa44_publickeybytes() == crypto_pqsign_mldsa44_PUBLICKEYBYTES);
